@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hookframe"
+version = "0.1.0"
+description = "Build vertical creator promo reels from a talking-head clip, a cloned voice, product B-roll, and a music bed."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Piyush Dubey" }]
+keywords = ["reels", "shorts", "video", "ffmpeg", "captions", "tts"]
+dependencies = [
+  "numpy>=1.24",
+  "Pillow>=10.0",
+  "soundfile>=0.12",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+voice = ["torch", "chatterbox-tts"]
+transcribe = ["faster-whisper"]
+music = []
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+hookframe = "hookframe.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/piyush-use-professional/hookframe"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+hookframe = ["fonts/*.ttf", "fonts/*.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

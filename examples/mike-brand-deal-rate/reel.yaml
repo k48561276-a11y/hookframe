@@ -1,0 +1,18 @@
+name: mike-brand-deal-rate
+output: out/mike-reel.mp4
+width: 1080
+height: 1920
+fps: 30
+captions: true
+# Point these at your generated clips and voice tracks.
+# The finished reference cut lives in media/mike-original-reel.mp4.
+segments:
+  - type: aroll
+    video: media/mike-gemini-talking-head.mp4
+    start: 0.45
+    end: 5.45
+    push_in: 0.06
+  - type: aroll
+    video: media/mike-gemini-talking-head.mp4
+    start: 5.75
+    end: 8.90
