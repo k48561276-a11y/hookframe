@@ -6,7 +6,7 @@ This is the first open-source project from Classy Endeavors. The sample below is
 
 ![Mike original reel preview](examples/mike-brand-deal-rate/media/preview.gif)
 
-**Watch the full original reel:** [mike-original-reel.mp4](examples/mike-brand-deal-rate/media/mike-original-reel.mp4)
+**Watch the full original reel:** [mike-original-reel.mp4](examples/mike-brand-deal-rate/media/mike-original-reel.mp4) · [release download](https://github.com/classy-endeavors/hookframe/releases/download/v0.1.0/mike-original-reel.mp4)
 
 The source talking-head clip, before captions and product cuts, is here: [mike-gemini-talking-head.mp4](examples/mike-brand-deal-rate/media/mike-gemini-talking-head.mp4)
 
