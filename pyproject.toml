@@ -29,6 +29,7 @@ hookframe = "hookframe.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/piyush-use-professional/hookframe"
+Issues = "https://github.com/piyush-use-professional/hookframe/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

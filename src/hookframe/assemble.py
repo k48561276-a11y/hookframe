@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf
 import yaml
 from PIL import Image
 
 from hookframe.audio import micro_fade, mix_voice_and_music
-from hookframe.captions import draw_karaoke_caption, group_phrases, transcribe_words
+from hookframe.captions import draw_karaoke_caption, group_phrases, load_words, transcribe_words
 from hookframe.compositor import decode_video_frames, ease_in_out, ken_burns_frames, zoom_crop
-from hookframe.ffmpeg_util import duration_seconds, extract_audio, find_ffmpeg
+from hookframe.ffmpeg_util import duration_seconds, extract_audio, find_ffmpeg, run
 
 
 def load_recipe(path: Path) -> dict:
@@ -48,7 +50,6 @@ def _segment_audio(segment: dict, root: Path, work: Path, index: int) -> tuple[P
         duration = duration_seconds(audio) - start
 
     sliced = work / f"seg_{index}.wav"
-    from hookframe.ffmpeg_util import run
 
     run(
         [
@@ -72,7 +73,7 @@ def _segment_audio(segment: dict, root: Path, work: Path, index: int) -> tuple[P
     return sliced, duration
 
 
-def _segment_frames(segment: dict, root: Path, duration: float, width: int, height: int, fps: int) -> list[Image.Image]:
+def _segment_frames(segment: dict, root: Path, duration: float, width: int, height: int, fps: int) -> Iterator[Image.Image]:
     kind = segment.get("type", "aroll")
     start = float(segment.get("start", 0.0))
     if kind == "aroll":
@@ -81,31 +82,39 @@ def _segment_frames(segment: dict, root: Path, duration: float, width: int, heig
             raise ValueError("aroll segments need a video path.")
         frames = decode_video_frames(video, start, duration, width, height, fps)
         push = float(segment.get("push_in", 0.0))
-        if push:
-            out = []
-            for i, frame in enumerate(frames):
-                p = 0.0 if len(frames) == 1 else i / (len(frames) - 1)
-                out.append(zoom_crop(frame, 1.0 + push * ease_in_out(p), 0.5, 0.42, width, height))
-            return out
-        return frames
+        count = max(1, int(round(duration * fps)))
+        for i, frame in enumerate(frames):
+            if push:
+                p = 0.0 if count == 1 else i / (count - 1)
+                frame = zoom_crop(frame, 1.0 + push * ease_in_out(p), 0.5, 0.42, width, height)
+            yield frame
+        return
     if kind == "broll":
         video = _resolve(root, segment.get("video"))
         if video is None:
             raise ValueError("broll segments need a video path.")
-        return decode_video_frames(video, start, duration, width, height, fps)
+        yield from decode_video_frames(video, start, duration, width, height, fps)
+        return
     if kind == "screens":
         images = segment.get("images") or []
         if not images:
             raise ValueError("screens segments need an images list.")
         paths = [_resolve(root, item) for item in images]
         slice_dur = duration / len(paths)
-        frames: list[Image.Image] = []
-        for path in paths:
-            frames.extend(ken_burns_frames(path, slice_dur, fps, width, height))
         target = max(1, int(round(duration * fps)))
-        if len(frames) < target:
-            frames.extend([frames[-1]] * (target - len(frames)))
-        return frames[:target]
+        emitted = 0
+        last = None
+        for path in paths:
+            for frame in ken_burns_frames(path, slice_dur, fps, width, height):
+                if emitted == target:
+                    return
+                last = frame
+                emitted += 1
+                yield frame
+        while emitted < target:
+            emitted += 1
+            yield last
+        return
     raise ValueError(f"Unknown segment type: {kind}")
 
 
@@ -122,18 +131,23 @@ def assemble(recipe_path: Path, output: Path | None = None) -> Path:
     work = out.parent / "_hookframe_work"
     work.mkdir(parents=True, exist_ok=True)
 
-    frames: list[Image.Image] = []
+    timeline: list[tuple[dict, float]] = []
     voice_parts = []
     words: list[dict] = []
     cursor = 0.0
 
     for index, segment in enumerate(recipe["segments"]):
         audio_path, duration = _segment_audio(segment, root, work, index)
-        frames.extend(_segment_frames(segment, root, duration, width, height, fps))
+        timeline.append((segment, duration))
         wav, sr = sf.read(audio_path, dtype="float32")
         voice_parts.append(micro_fade(wav, sr))
         if captions_on:
-            for word in transcribe_words(audio_path):
+            saved = _resolve(root, segment.get("words"))
+            if saved is not None:
+                segment_words = load_words(saved, float(segment.get("start", 0.0)), duration)
+            else:
+                segment_words = transcribe_words(audio_path)
+            for word in segment_words:
                 words.append(
                     {
                         "word": word["word"],
@@ -142,8 +156,6 @@ def assemble(recipe_path: Path, output: Path | None = None) -> Path:
                     }
                 )
         cursor += duration
-
-    import numpy as np
 
     voice = np.concatenate(voice_parts)
     voice_path = work / "voice.wav"
@@ -154,8 +166,6 @@ def assemble(recipe_path: Path, output: Path | None = None) -> Path:
 
     phrases = group_phrases(words) if captions_on else []
     total_frames = max(1, int(round(cursor * fps)))
-    if len(frames) < total_frames:
-        frames.extend([frames[-1]] * (total_frames - len(frames)))
 
     cmd = [
         find_ffmpeg(),
@@ -205,11 +215,23 @@ def assemble(recipe_path: Path, output: Path | None = None) -> Path:
     ]
     proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     assert proc.stdin is not None
-    for i in range(total_frames):
-        frame = frames[min(i, len(frames) - 1)].copy()
-        if captions_on:
-            draw_karaoke_caption(frame, phrases, i / fps)
-        proc.stdin.write(frame.tobytes())
+    sources = (frame for segment, duration in timeline for frame in _segment_frames(segment, root, duration, width, height, fps))
+    last: Image.Image | None = None
+    try:
+        for i in range(total_frames):
+            last = next(sources, last)
+            if last is None:
+                raise ValueError("Recipe produced no video frames.")
+            frame = last.copy()
+            if captions_on:
+                draw_karaoke_caption(frame, phrases, i / fps)
+            proc.stdin.write(frame.tobytes())
+    except BaseException:
+        proc.kill()
+        proc.wait()
+        raise
+    finally:
+        sources.close()
     proc.stdin.close()
     if proc.wait() != 0:
         raise RuntimeError("ffmpeg failed while writing the reel")

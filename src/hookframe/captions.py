@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
 from pathlib import Path
 
+import numpy as np
 from PIL import Image, ImageDraw, ImageFont
+
+from hookframe.ffmpeg_util import find_ffmpeg
 
 PACKAGE_FONTS = Path(__file__).resolve().parent / "fonts"
 
@@ -46,13 +51,28 @@ def group_phrases(words: list[dict], max_words: int = 3) -> list[dict]:
 
 
 def transcribe_words(audio_path: Path, model_size: str = "small") -> list[dict]:
-    import torch  # noqa: F401  # load CUDA DLLs before faster-whisper
-    from faster_whisper import WhisperModel
+    try:
+        import torch  # optional; loads CUDA DLLs before faster-whisper
+    except ImportError:
+        torch = None
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as exc:
+        raise RuntimeError(
+            'Captions need faster-whisper. Run: pip install -e ".[transcribe]", '
+            "or set captions: false in the recipe."
+        ) from exc
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if torch is not None and torch.cuda.is_available() else "cpu"
     compute = "float16" if device == "cuda" else "int8"
     model = WhisperModel(model_size, device=device, compute_type=compute)
-    segments, _ = model.transcribe(str(audio_path), word_timestamps=True)
+    # Decode with ffmpeg so transcription does not depend on the installed PyAV version.
+    pcm = subprocess.run(
+        [find_ffmpeg(), "-loglevel", "error", "-i", str(audio_path), "-f", "f32le", "-ac", "1", "-ar", "16000", "pipe:1"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    segments, _ = model.transcribe(np.frombuffer(pcm, dtype=np.float32), word_timestamps=True)
     words: list[dict] = []
     for segment in segments:
         for word in segment.words or []:
@@ -67,6 +87,21 @@ def transcribe_words(audio_path: Path, model_size: str = "small") -> list[dict]:
     if device == "cuda":
         torch.cuda.empty_cache()
     return words
+
+
+def load_words(path: Path, start: float, duration: float) -> list[dict]:
+    """Read a saved word timeline and return the slice for one segment."""
+    words = json.loads(path.read_text(encoding="utf-8"))
+    end = start + duration
+    return [
+        {
+            "word": str(word["word"]),
+            "start": float(word["start"]) - start,
+            "end": min(float(word["end"]), end) - start,
+        }
+        for word in words
+        if start <= float(word["start"]) < end
+    ]
 
 
 def draw_karaoke_caption(

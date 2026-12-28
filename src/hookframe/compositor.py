@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 
 from PIL import Image
@@ -22,7 +23,7 @@ def decode_video_frames(
     width: int = 1080,
     height: int = 1920,
     fps: int = 30,
-) -> list[Image.Image]:
+) -> Iterator[Image.Image]:
     n_frames = max(1, int(round(duration * fps)))
     cmd = [
         find_ffmpeg(),
@@ -42,15 +43,22 @@ def decode_video_frames(
         "rgb24",
         "pipe:1",
     ]
-    raw = subprocess.check_output(cmd)
     frame_size = width * height * 3
-    actual = max(1, len(raw) // frame_size)
-    frames: list[Image.Image] = []
-    for i in range(n_frames):
-        idx = min(i, actual - 1)
-        chunk = raw[idx * frame_size : (idx + 1) * frame_size]
-        frames.append(Image.frombytes("RGB", (width, height), chunk))
-    return frames
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    assert proc.stdout is not None
+    last: Image.Image | None = None
+    try:
+        for _ in range(n_frames):
+            chunk = proc.stdout.read(frame_size)
+            if len(chunk) == frame_size:
+                last = Image.frombytes("RGB", (width, height), chunk)
+            elif last is None:
+                raise RuntimeError(f"Could not read video frames from {mp4}")
+            yield last
+    finally:
+        proc.stdout.close()
+        proc.kill()
+        proc.wait()
 
 
 def zoom_crop(
@@ -97,16 +105,14 @@ def ken_burns_frames(
     height: int = 1920,
     zoom_from: float = 1.02,
     zoom_to: float = 1.12,
-) -> list[Image.Image]:
+) -> Iterator[Image.Image]:
     ui = Image.open(image_path).convert("RGB")
     n_frames = max(1, int(round(duration * fps)))
     view_h = ui.size[0] * height / width
     max_y = max(0.0, ui.size[1] - view_h)
-    frames = []
     for i in range(n_frames):
         p = 0.0 if n_frames == 1 else i / (n_frames - 1)
         eased = ease_in_out(p)
         zoom = zoom_from + (zoom_to - zoom_from) * eased
         y_top = max_y * eased
-        frames.append(crop_tall_ui(ui, y_top=y_top, view_h=view_h, zoom=zoom, width=width, height=height))
-    return frames
+        yield crop_tall_ui(ui, y_top=y_top, view_h=view_h, zoom=zoom, width=width, height=height)

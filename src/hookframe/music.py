@@ -16,8 +16,9 @@ def generate_bed(
     seed: int = 4242,
     ace_root: Path | None = None,
 ) -> Path:
-    root = Path(ace_root or os.environ.get("HOOKFRAME_ACESTEP_ROOT", "")).expanduser()
-    if not root.exists():
+    configured = ace_root or os.environ.get("HOOKFRAME_ACESTEP_ROOT", "")
+    root = Path(configured).expanduser()
+    if not configured or not root.exists():
         raise FileNotFoundError(
             "ACE-Step root was not found. Set HOOKFRAME_ACESTEP_ROOT to your ACE-Step 1.5 install."
         )

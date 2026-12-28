@@ -4,15 +4,23 @@ width: 1080
 height: 1920
 fps: 30
 captions: true
-# Point these at your generated clips and voice tracks.
-# The finished reference cut lives in media/mike-original-reel.mp4.
+# The voice tracks and caption timings are included, so this renders with the base install.
+# Remove the words entries to transcribe your own audio with faster-whisper.
 segments:
   - type: aroll
     video: media/mike-gemini-talking-head.mp4
+    audio: media/talking-head-voice.m4a
+    words: media/talking-head-words.json
     start: 0.45
     end: 5.45
     push_in: 0.06
+  - type: broll
+    video: media/calculator-screen.mp4
+    audio: media/body-voice.m4a
+    words: media/body-words.json
   - type: aroll
     video: media/mike-gemini-talking-head.mp4
+    audio: media/talking-head-voice.m4a
+    words: media/talking-head-words.json
     start: 5.75
     end: 8.90
